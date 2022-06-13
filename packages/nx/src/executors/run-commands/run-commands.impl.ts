@@ -288,12 +288,33 @@ export function interpolateArgsIntoCommand(
   opts: NormalizedRunCommandsOptions,
   forwardAllArgs: boolean
 ) {
+  const interpolatedOptions = [];
   if (command.indexOf('{args.') > -1) {
     const regex = /{args\.([^}]+)}/g;
-    return command.replace(regex, (_, group: string) => opts.parsedArgs[group]);
-  } else if (forwardAllArgs) {
+    command = command.replace(regex, (_, group: string) => {
+      interpolatedOptions.push(group);
+      return opts.parsedArgs[group]
+    });
+  }
+  
+  if (forwardAllArgs) {
+    const forwaredArgs = [];
+
+      const notInterpolatedOptions = Object
+        .keys(opts)
+        .filter(arg => !interpolatedOptions.includes(arg));
+      for (const argName of notInterpolatedOptions) {
+        forwardedArgs.push(`--${argName}=${args[argName]}`);
+      }
+      
+      if ( args.__unparsed__ ) {
+        for (const argument of opts.__unparsed__) {
+          forwardedArgs.push(argument);
+        }
+      }
+    
     return `${command}${
-      opts.__unparsed__.length > 0 ? ' ' + opts.__unparsed__.join(' ') : ''
+      forwardedArgs.length > 0 ? ' ' + forwardedArgs.join(' ') : ''
     }`;
   } else {
     return command;
