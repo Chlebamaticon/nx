@@ -3,21 +3,19 @@ import 'zone.js/node';
 import {
   AngularNodeAppEngine,
   createNodeRequestHandler,
-  isMainModule,
   writeResponseToNodeResponse,
 } from '@angular/ssr/node';
 import express from 'express';
-import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
+import { existsSync } from 'node:fs';
 
-const serverDistFolder = dirname(fileURLToPath(import.meta.url));
-const browserDistFolder = resolve(serverDistFolder, '../browser');
+const distFolder = join(process.cwd(), 'dist/browser');
 
 const app = express();
 const angularApp = new AngularNodeAppEngine();
 
 app.use(
-  express.static(browserDistFolder, {
+  express.static(distFolder, {
     maxAge: '1y',
     index: false,
   })
@@ -32,11 +30,18 @@ app.use('/**', (req, res, next) => {
     .catch(next);
 });
 
-if (isMainModule(import.meta.url)) {
+function run(): void {
   const port = process.env['PORT'] || 4000;
   app.listen(port, () => {
     console.log(`Node Express server listening on http://localhost:${port}`);
   });
+}
+
+declare const __non_webpack_require__: NodeRequire;
+const mainModule = __non_webpack_require__.main;
+const moduleFilename = (mainModule && mainModule.filename) || '';
+if (moduleFilename === __filename || moduleFilename.includes('iisnode')) {
+  run();
 }
 
 export const reqHandler = createNodeRequestHandler(app);
