@@ -13,11 +13,18 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { workerData } from 'node:worker_threads';
 
+export interface ExtractedRoute {
+  route: string;
+  renderMode: number;
+  redirectTo?: string;
+}
+
 export interface RoutesExtractorWorkerData {
   zonePackage: string | false;
   indexFile: string;
   outputPath: string;
   serverBundlePath: string;
+  invokeGetPrerenderParams: boolean;
 }
 
 interface ServerBundleExports {
@@ -31,10 +38,15 @@ interface ServerBundleExports {
   ɵgetRoutesFromAngularRouterConfig: typeof ɵgetRoutesFromAngularRouterConfig;
 }
 
-const { zonePackage, serverBundlePath, outputPath, indexFile } =
-  workerData as RoutesExtractorWorkerData;
+const {
+  zonePackage,
+  serverBundlePath,
+  outputPath,
+  indexFile,
+  invokeGetPrerenderParams,
+} = workerData as RoutesExtractorWorkerData;
 
-async function extract(): Promise<string[]> {
+async function extract(): Promise<ExtractedRoute[]> {
   const {
     AppServerModule,
     ɵgetRoutesFromAngularRouterConfig: getRoutesFromAngularRouterConfig,
@@ -50,17 +62,28 @@ async function extract(): Promise<string[]> {
     `The file "${serverBundlePath}" does not have a default export for an AppServerModule or a bootstrapping function.`
   );
 
-  const routes: string[] = [];
-  const { routes: extractRoutes } = await getRoutesFromAngularRouterConfig(
-    bootstrapAppFnOrModule,
-    document,
-    new URL('http://localhost')
-  );
+  const { routes: extractedRoutes, errors } =
+    await getRoutesFromAngularRouterConfig(
+      bootstrapAppFnOrModule,
+      document,
+      new URL('http://localhost'),
+      invokeGetPrerenderParams ?? false
+    );
 
-  for (const { route, redirectTo } of extractRoutes) {
-    if (redirectTo === undefined && !/[:*]/.test(route)) {
-      routes.push(route);
+  if (errors?.length) {
+    errors.forEach((e) => console.error('Route extraction error:', e));
+  }
+
+  const routes: ExtractedRoute[] = [];
+  for (const routeMetadata of extractedRoutes) {
+    if (routeMetadata.redirectTo !== undefined) {
+      continue;
     }
+    routes.push({
+      route: routeMetadata.route,
+      renderMode: routeMetadata.renderMode,
+      redirectTo: routeMetadata.redirectTo,
+    });
   }
 
   return routes;
