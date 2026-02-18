@@ -66,7 +66,17 @@ export function getHasServer(
   );
 }
 
-export function validateSsr(ssr: AngularRspackPluginOptions['ssr']) {
+export function validateSsr(
+  ssr: AngularRspackPluginOptions['ssr'],
+  outputMode: AngularRspackPluginOptions['outputMode']
+) {
+  if (outputMode === 'server') {
+    if (!ssr || ssr === true || !ssr.entry) {
+      throw new Error(
+        'When "outputMode" is set to "server", the "ssr" option must be an object with an "entry" property pointing to the server entry file.'
+      );
+    }
+  }
   if (!ssr) {
     return;
   }
@@ -90,9 +100,15 @@ export function validateSsr(ssr: AngularRspackPluginOptions['ssr']) {
 export async function normalizeOptions(
   options: AngularRspackPluginOptions
 ): Promise<NormalizedAngularRspackPluginOptions> {
-  const { fileReplacements = [], server, ssr, optimization } = options;
+  const {
+    fileReplacements = [],
+    server,
+    ssr,
+    optimization,
+    outputMode,
+  } = options;
 
-  validateSsr(ssr);
+  validateSsr(ssr, outputMode);
 
   const normalizedSsr = !ssr
     ? false
@@ -247,7 +263,8 @@ export async function normalizeOptions(
     fileReplacements: resolveFileReplacements(fileReplacements, root),
     globalStyles,
     globalScripts,
-    hasServer: getHasServer(root, server, normalizedSsr),
+    hasServer:
+      outputMode === 'server' || getHasServer(root, server, normalizedSsr),
     index,
     inlineStyleLanguage: options.inlineStyleLanguage ?? 'css',
     namedChunks: options.namedChunks ?? false,
@@ -279,6 +296,7 @@ export async function normalizeOptions(
     watch: options.watch ?? false,
     watchOptions: options.watchOptions,
     zoneless,
+    outputMode,
   };
 }
 

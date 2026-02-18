@@ -316,6 +316,15 @@ export interface AngularRspackPluginOptions {
         experimentalPlatform?: 'node' | 'neutral';
       };
   /**
+   * Defines the build output target.
+   * - 'static': Generates a static site for deployment on any static hosting service.
+   * - 'server': Produces an application designed for deployment on a server that supports
+   *   server-side rendering (SSR) with Angular Server Routing. When set to 'server',
+   *   per-route render modes (Server, Client, Prerender) are driven by the application's
+   *   ServerRoute[] configuration via provideServerRendering(withRoutes(...)).
+   */
+  outputMode?: 'static' | 'server';
+  /**
    * Generates a 'stats.json' file which can be analyzed using tools such as 'webpack-bundle-analyzer'.
    */
   statsJson?: boolean;
@@ -391,4 +400,5 @@ export interface NormalizedAngularRspackPluginOptions
   watch: boolean;
   watchOptions?: WatchOptions;
   zoneless: boolean;
+  outputMode?: 'static' | 'server';
 }
