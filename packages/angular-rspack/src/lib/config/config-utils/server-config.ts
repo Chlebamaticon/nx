@@ -93,7 +93,8 @@ export async function getServerConfig(
         i18nOptions: i18n,
         platform: 'server',
       }),
-      ...(normalizedOptions.prerender ||
+      ...(normalizedOptions.outputMode === 'server' ||
+      normalizedOptions.prerender ||
       (normalizedOptions.appShell && !isDevServer)
         ? [new PrerenderPlugin(normalizedOptions, i18n)]
         : []),

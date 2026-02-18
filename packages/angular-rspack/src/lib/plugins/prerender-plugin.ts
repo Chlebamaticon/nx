@@ -15,8 +15,19 @@ import { WorkerPool } from './tools/worker-pool';
 import { maxWorkers } from '../utils/max-workers';
 import { ensureOutputPaths, getLocaleOutputPaths } from '../utils/i18n';
 import { RenderOptions, RenderResult } from './tools/render-worker';
+import { ExtractedRoute } from './tools/routes-extractor-worker';
 import { addError, addWarning } from '../utils/rspack-diagnostics';
 import { assertIsError } from '../utils/misc-helpers';
+
+/**
+ * RenderMode enum values from @angular/ssr.
+ * Duplicated here to avoid a runtime dependency on @angular/ssr in the build tooling.
+ */
+const enum RenderMode {
+  Server = 0,
+  Client = 1,
+  Prerender = 2,
+}
 
 class RoutesSet extends Set<string> {
   override add(value: string): this {
@@ -40,15 +51,128 @@ export class PrerenderPlugin implements RspackPluginInstance {
     compiler.hooks.afterEmit.tapAsync(
       'Angular Rspack',
       async (compilation, callback) => {
-        if (this.#_options.appShell) {
-          await this.#prerenderAppShell(compilation);
-        }
-        if (this.#_options.prerender) {
-          await this.#prerenderSSGUniversal(compilation);
+        if (this.#_options.outputMode === 'server') {
+          await this.#prerenderServerRouting(compilation);
+        } else {
+          if (this.#_options.appShell) {
+            await this.#prerenderAppShell(compilation);
+          }
+          if (this.#_options.prerender) {
+            await this.#prerenderSSGUniversal(compilation);
+          }
         }
         callback();
       }
     );
+  }
+
+  async #prerenderServerRouting(compilation: Compilation) {
+    const indexFile = getIndexOutputFile(
+      this.#_options.index as IndexExpandedDefinition
+    );
+
+    const worker = new WorkerPool({
+      filename: require.resolve('./tools/render-worker'),
+      maxThreads: maxWorkers(),
+      workerData: {
+        zonePackage: this.#resolveZonePackage(workspaceRoot),
+      },
+      recordTiming: false,
+    });
+
+    try {
+      const outputPaths = this.#i18n
+        ? ensureOutputPaths(this.#_options.outputPath.browser, this.#i18n)
+        : new Map([['', this.#_options.outputPath.browser]]);
+      const localeOutputPaths = this.#i18n
+        ? getLocaleOutputPaths(this.#i18n)
+        : new Map();
+
+      for (const [locale, outputPath] of outputPaths.entries()) {
+        const normalizedOutputPath = join(
+          this.#_options.outputPath.browser,
+          outputPath
+        );
+        const serverBundlePath = locale
+          ? join(
+              this.#_options.outputPath.server,
+              localeOutputPaths.get(locale),
+              'server.js'
+            )
+          : join(this.#_options.outputPath.server, 'server.js');
+
+        if (!existsSync(serverBundlePath)) {
+          throw new Error(
+            `Could not find the main bundle: ${serverBundlePath}`
+          );
+        }
+
+        const allRoutes = await this.#getRoutesWithRenderMode(
+          indexFile,
+          normalizedOutputPath,
+          serverBundlePath,
+          workspaceRoot
+        );
+
+        const prerenderRoutes = allRoutes
+          .filter(
+            (r) =>
+              r.renderMode === RenderMode.Prerender && !/[:*]/.test(r.route)
+          )
+          .map((r) => r.route);
+
+        if (prerenderRoutes.length === 0) {
+          continue;
+        }
+
+        try {
+          const results = (await Promise.all(
+            prerenderRoutes.map((route) => {
+              const options: RenderOptions = {
+                indexFile,
+                deployUrl: this.#_options.deployUrl || '',
+                inlineCriticalCss:
+                  !!this.#_options.optimization.styles.inlineCritical,
+                minifyCss: !!this.#_options.optimization.styles.minify,
+                outputPath: normalizedOutputPath,
+                route,
+                serverBundlePath,
+              };
+
+              return worker.run(options);
+            })
+          )) as RenderResult[];
+
+          for (const { errors, warnings } of results) {
+            errors?.forEach((e) => addError(compilation, e));
+            warnings?.forEach((e) => addWarning(compilation, e));
+          }
+        } catch (error) {
+          assertIsError(error);
+          addError(compilation, error.message);
+        }
+
+        if (this.#_options.serviceWorker && this.#_options.ngswConfigPath) {
+          try {
+            await augmentAppWithServiceWorker(
+              this.#_options.root,
+              workspaceRoot,
+              outputPath,
+              this.#_options.baseHref || '/',
+              this.#_options.ngswConfigPath
+            );
+          } catch (error) {
+            assertIsError(error);
+            addError(compilation, error.message);
+          }
+        }
+      }
+    } catch (error) {
+      assertIsError(error);
+      addError(compilation, error.message);
+    } finally {
+      void worker.destroy();
+    }
   }
 
   async #prerenderAppShell(compilation: Compilation) {
@@ -263,16 +387,19 @@ export class PrerenderPlugin implements RspackPluginInstance {
           outputPath,
           serverBundlePath,
           zonePackage: this.#resolveZonePackage(workspaceRoot),
+          invokeGetPrerenderParams: false,
         },
         recordTiming: false,
       });
 
-      const extractedRoutes: string[] = await renderWorker
+      const extractedRoutes: ExtractedRoute[] = await renderWorker
         .run({})
         .finally(() => void renderWorker.destroy());
 
-      for (const route of extractedRoutes) {
-        routes.add(route);
+      for (const { route } of extractedRoutes) {
+        if (!/[:*]/.test(route)) {
+          routes.add(route);
+        }
       }
     }
 
@@ -281,6 +408,32 @@ export class PrerenderPlugin implements RspackPluginInstance {
     }
 
     return [...routes];
+  }
+
+  async #getRoutesWithRenderMode(
+    indexFile: string,
+    outputPath: string,
+    serverBundlePath: string,
+    workspaceRoot: string
+  ): Promise<ExtractedRoute[]> {
+    const renderWorker = new WorkerPool({
+      filename: require.resolve('./tools/routes-extractor-worker'),
+      maxThreads: maxWorkers(),
+      workerData: {
+        indexFile,
+        outputPath,
+        serverBundlePath,
+        zonePackage: this.#resolveZonePackage(workspaceRoot),
+        invokeGetPrerenderParams: true,
+      },
+      recordTiming: false,
+    });
+
+    const extractedRoutes: ExtractedRoute[] = await renderWorker
+      .run({})
+      .finally(() => void renderWorker.destroy());
+
+    return extractedRoutes;
   }
 
   #normalizePrerenderOptions() {
