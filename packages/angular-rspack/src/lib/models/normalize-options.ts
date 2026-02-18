@@ -179,11 +179,10 @@ export async function normalizeOptions(
    * This approach can also be applied to service workers, where the `index.csr.html` is served instead of the prerendered `index.html`.
    */
   const indexBaseName = basename(indexOutput);
-  // @TODO: use this once we properly support SSR/SSG options
-  // (normalizedSsr || prerenderOptions) && indexBaseName === 'index.html'
-  //   ? INDEX_HTML_CSR
-  //   : indexBaseName;
-  indexOutput = indexBaseName;
+  indexOutput =
+    outputMode === 'server' && indexBaseName === 'index.html'
+      ? INDEX_HTML_CSR
+      : indexBaseName;
 
   const entryPoints: [name: string, isEsm: boolean][] = [
     ['runtime', !options.devServer?.hmr],
